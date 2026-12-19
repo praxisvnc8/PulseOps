@@ -114,8 +114,9 @@ export function DashboardTrendChart({
             strokeWidth={2}
             fill="url(#pulseLatencyGrad)"
             connectNulls={false}
-            dot={{ r: 2.5, fill: '#38BDF8', strokeWidth: 0 }}
-            activeDot={{ r: 4, fill: '#38BDF8', stroke: '#0B0F14', strokeWidth: 2 }}
+            isAnimationActive={false}
+            dot={{ r: 3, fill: '#38BDF8', strokeWidth: 0 }}
+            activeDot={{ r: 4.5, fill: '#38BDF8', stroke: '#0B0F14', strokeWidth: 2 }}
           />
         </AreaChart>
       </ResponsiveContainer>
@@ -224,8 +225,9 @@ export function MonitorLatencyChart({
             strokeWidth={2}
             fill="url(#monitorLatencyGrad)"
             connectNulls={false}
-            dot={{ r: 2.5, fill: '#10B981', strokeWidth: 0 }}
-            activeDot={{ r: 4, fill: '#10B981', stroke: '#0B0F14', strokeWidth: 2 }}
+            isAnimationActive={false}
+            dot={{ r: 3, fill: '#10B981', strokeWidth: 0 }}
+            activeDot={{ r: 4.5, fill: '#10B981', stroke: '#0B0F14', strokeWidth: 2 }}
           />
         </AreaChart>
       </ResponsiveContainer>

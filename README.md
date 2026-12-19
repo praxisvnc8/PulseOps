@@ -220,14 +220,30 @@ Verified output: **0 ESLint errors/warnings** and clean `tsc -b && vite build`.
 
 ---
 
-## Demonstration & Screenshots
+## Screenshots & Demonstration
 
-Automated Chrome screenshot capture could not run in this environment because Chrome remote debugging was not enabled. Once you open `http://127.0.0.1:5173/`, follow this quick demo walkthrough (and save screenshots to `docs/screenshots/` if submitting images):
+All screenshots below were captured from the live running application (MongoDB 7.0 + Express API + React/Vite UI) against real HTTP/HTTPS endpoints (`https://example.com`, `https://api.github.com/zen`, `https://httpbin.org/status/503`, and a paused monitor for `https://www.iana.org/domains/reserved`).
 
+### Dashboard Overview
+![PulseOps Dashboard](docs/screenshots/dashboard.png)
+
+### Monitors Directory
+![PulseOps Monitors](docs/screenshots/monitors.png)
+
+### Monitor Details & Latency History
+![PulseOps Monitor Details](docs/screenshots/monitor-detail.png)
+
+### Incidents Tracking
+![PulseOps Incidents](docs/screenshots/incidents.png)
+
+### Create / Edit Monitor Form
+![PulseOps Monitor Form](docs/screenshots/monitor-form.png)
+
+### Live Demo Walkthrough
 1. **Empty Dashboard** — Confirm sidebar shows `API Connected` / `Database: connected`, uptime reads `N/A`, and empty states render cleanly.
 2. **Validation & SSRF Guard** — Open **Add Monitor**, submit empty to verify inline field validation, then try `http://127.0.0.1:4000/api/v1/health` to show the backend rejecting loopback targets.
 3. **Create Healthy Monitor** — Add `https://example.com` (`GET`, `60s`, `10s`); observe the scheduler immediately running an `AUTO` check and transitioning it to `UP`.
-4. **Create Failing Monitor & Incident** — Add a failing endpoint (e.g., an endpoint returning `503`); verify it transitions to `DOWN`, opens a single `OPEN` incident, and remains open if paused.
+4. **Create Failing Monitor & Incident** — Add a failing endpoint (e.g., `https://httpbin.org/status/503`); verify it transitions to `DOWN`, opens a single `OPEN` incident, and remains open if paused.
 5. **Monitor Details & Analytics** — Open a monitor's detail page to show `1h`/`24h`/`7d` switching, the availability strip, latency chart, and paginated check history.
 6. **Target Change Reset** — Edit a monitor's URL to trigger the explicit history-reset confirmation dialog.
 
@@ -261,7 +277,7 @@ Primary implementation, architecture scaffolding, backend/frontend development, 
 - **In-process scheduler & no distributed workers:** Monitoring pauses when the backend process is down; multi-region/high-availability scheduling requires separate workers.
 - **No alerting channels:** Incidents are displayed in the UI only (no email, Slack, Discord, or SMS notifications).
 - **Load capacity unbenchmarked:** The 20-monitor capacity is an MVP design target and has not yet been load-tested.
-- **No automated frontend component tests** or **captured PNG screenshots** yet (optional/pending local Chrome capture).
+- **No automated frontend component tests** yet (optional per assessment scope).
 - **Bundle size notice:** Vite reports the single JS bundle is ~818 kB minified (~236 kB gzipped), largely from Recharts; route-level code splitting can reduce initial load.
 - **No HTTPS/TLS certificate expiry monitoring, custom headers, or request bodies.**
 - **Existing `backend` npm audit:** Minor transitive dev/dep advisories reported by `npm audit` on initial install; review before any production use.

@@ -59,7 +59,10 @@ With Podman MongoDB (`127.0.0.1:27017`), Express backend (`127.0.0.1:4000`, `ALL
 
 ---
 
+## Visual Screenshot Verification (`2026-12-19`)
+- Captured 5 live PNG screenshots (`docs/screenshots/dashboard.png`, `monitors.png`, `monitor-detail.png`, `incidents.png`, `monitor-form.png`) via headless Google Chrome against the running stack populated with 4 real endpoints (`UP`, `DOWN`, `PAUSED`, and 1 `OPEN` incident).
+- Visual inspection caught that Recharts' default `<Area>` draw-in animation caused `monitor-detail.png` to snapshot before the line finished drawing; set `isAnimationActive={false}` in `frontend/src/components/LatencyCharts.tsx` and re-captured crisp final PNGs.
+
 ## Not Yet Verified (Honest Status)
-- **Automated browser UI walkthrough & PNG screenshot capture:** Skipped because Chrome remote debugging (`~/.config/google-chrome/DevToolsActivePort`) was not active in this environment. The running servers are available at `http://127.0.0.1:5173/` for manual UI inspection and screenshot capture.
 - **Automated frontend component tests (e.g., React Testing Library):** Not included in the MVP; optional per assessment requirements.
 - **Sustained 20-monitor load test:** Not benchmarked yet; 20 monitors is an architectural target pending measured load testing.
