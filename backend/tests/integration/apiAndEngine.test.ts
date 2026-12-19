@@ -1,0 +1,385 @@
+import type { Express } from 'express';
+import mongoose from 'mongoose';
+import request from 'supertest';
+import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
+import { startFixtureServer, type FixtureServer } from '../helpers/fixtureServer';
+
+process.env.NODE_ENV = 'test';
+process.env.MONGODB_URI =
+  process.env.TEST_MONGODB_URI || 'mongodb://127.0.0.1:27017/pulseops_test';
+process.env.ALLOW_PRIVATE_TARGETS = 'true';
+process.env.SCHEDULER_ENABLED = 'false';
+
+let app: Express;
+let fixture: FixtureServer;
+let connectDatabase: (uri: string) => Promise<typeof mongoose>;
+let disconnectDatabase: () => Promise<void>;
+let MonitorModel: typeof import('../../src/models/Monitor').MonitorModel;
+let CheckResultModel: typeof import('../../src/models/CheckResult').CheckResultModel;
+let IncidentModel: typeof import('../../src/models/Incident').IncidentModel;
+let executeMonitorCheck: typeof import('../../src/services/monitoringService').executeMonitorCheck;
+
+describe('PulseOps API & Monitoring Engine Integration', () => {
+  beforeAll(async () => {
+    const dbMod = await import('../../src/config/database');
+    const appMod = await import('../../src/app');
+    const monitorMod = await import('../../src/models/Monitor');
+    const checkMod = await import('../../src/models/CheckResult');
+    const incidentMod = await import('../../src/models/Incident');
+    const monitoringMod = await import('../../src/services/monitoringService');
+
+    connectDatabase = dbMod.connectDatabase;
+    disconnectDatabase = dbMod.disconnectDatabase;
+    MonitorModel = monitorMod.MonitorModel;
+    CheckResultModel = checkMod.CheckResultModel;
+    IncidentModel = incidentMod.IncidentModel;
+    executeMonitorCheck = monitoringMod.executeMonitorCheck;
+
+    await connectDatabase(process.env.MONGODB_URI!);
+    await Promise.all([
+      MonitorModel.init(),
+      CheckResultModel.init(),
+      IncidentModel.init(),
+    ]);
+
+    app = appMod.createApp();
+    fixture = await startFixtureServer();
+  });
+
+  beforeEach(async () => {
+    fixture.resetHits();
+    await Promise.all([
+      MonitorModel.deleteMany({}),
+      CheckResultModel.deleteMany({}),
+      IncidentModel.deleteMany({}),
+    ]);
+  });
+
+  afterAll(async () => {
+    if (fixture) {
+      await fixture.close();
+    }
+    if (mongoose.connection.readyState === 1 && mongoose.connection.name.includes('test')) {
+      await mongoose.connection.dropDatabase();
+    }
+    if (disconnectDatabase) {
+      await disconnectDatabase();
+    }
+  });
+
+  it('returns healthy status from /api/v1/health when connected to MongoDB', async () => {
+    const res = await request(app).get('/api/v1/health');
+    expect(res.status).toBe(200);
+    expect(res.body.success).toBe(true);
+    expect(res.body.data.status).toBe('ok');
+    expect(res.body.data.database).toBe('connected');
+  });
+
+  it('supports monitor CRUD, validation errors, invalid ObjectId, and unknown routes', async () => {
+    // Unknown route
+    const notFound = await request(app).get('/api/v1/does-not-exist');
+    expect(notFound.status).toBe(404);
+    expect(notFound.body.error.code).toBe('ROUTE_NOT_FOUND');
+
+    // Malformed JSON
+    const badJson = await request(app)
+      .post('/api/v1/monitors')
+      .set('Content-Type', 'application/json')
+      .send('{"name": ');
+    expect(badJson.status).toBe(400);
+    expect(badJson.body.error.code).toBe('INVALID_JSON');
+
+    // Invalid body
+    const invalid = await request(app).post('/api/v1/monitors').send({
+      name: '',
+      url: 'ftp://invalid.local',
+      intervalSeconds: 15,
+      timeoutMs: 20000,
+    });
+    expect(invalid.status).toBe(400);
+    expect(invalid.body.error.code).toBe('VALIDATION_ERROR');
+    expect(Array.isArray(invalid.body.error.details)).toBe(true);
+
+    // Invalid Mongo ObjectId
+    const badId = await request(app).get('/api/v1/monitors/not-an-id');
+    expect(badId.status).toBe(400);
+    expect(badId.body.error.code).toBe('VALIDATION_ERROR');
+
+    // Non-existent ObjectId
+    const missingId = new mongoose.Types.ObjectId().toString();
+    const missing = await request(app).get(`/api/v1/monitors/${missingId}`);
+    expect(missing.status).toBe(404);
+    expect(missing.body.error.code).toBe('MONITOR_NOT_FOUND');
+
+    // Create valid monitor
+    const created = await request(app).post('/api/v1/monitors').send({
+      name: 'Fixture OK',
+      url: `${fixture.baseUrl}/ok`,
+      description: 'Primary health endpoint',
+      intervalSeconds: 30,
+      timeoutMs: 5000,
+    });
+    expect(created.status).toBe(201);
+    expect(created.body.data.currentStatus).toBe('PENDING');
+    expect(created.body.data.method).toBe('GET');
+    expect(created.body.data.expectedStatusMin).toBe(200);
+    expect(created.body.data.expectedStatusMax).toBe(299);
+    const monitorId = created.body.data.id as string;
+
+    // Search & filter
+    const listRes = await request(app).get('/api/v1/monitors?search=Fixture&status=PENDING');
+    expect(listRes.status).toBe(200);
+    expect(listRes.body.data).toHaveLength(1);
+    expect(listRes.body.data[0].id).toBe(monitorId);
+
+    // Reject cross-field invalid PATCH (timeout >= existing interval 30s)
+    const badPatch = await request(app)
+      .patch(`/api/v1/monitors/${monitorId}`)
+      .send({ timeoutMs: 30000 });
+    expect(badPatch.status).toBe(400);
+    expect(badPatch.body.error.code).toBe('VALIDATION_ERROR');
+
+    // Update non-target field cleanly
+    const updated = await request(app)
+      .patch(`/api/v1/monitors/${monitorId}`)
+      .send({ name: 'Fixture Renamed', intervalSeconds: 60 });
+    expect(updated.status).toBe(200);
+    expect(updated.body.data.name).toBe('Fixture Renamed');
+    expect(updated.body.meta.historyReset).toBe(false);
+
+    // Delete cascades cleanly
+    const deleted = await request(app).delete(`/api/v1/monitors/${monitorId}`);
+    expect(deleted.status).toBe(200);
+    expect(deleted.body.data.deleted).toBe(true);
+
+    const afterDelete = await request(app).get(`/api/v1/monitors/${monitorId}`);
+    expect(afterDelete.status).toBe(404);
+  });
+
+  it('tracks UP/DOWN transitions, prevents duplicate incidents, keeps incident open while paused, and resolves on recovery', async () => {
+    const created = await request(app).post('/api/v1/monitors').send({
+      name: 'Failing Service',
+      url: `${fixture.baseUrl}/error-500`,
+      intervalSeconds: 30,
+      timeoutMs: 5000,
+    });
+    const monitorId = created.body.data.id as string;
+
+    // First failing check -> DOWN + opens incident
+    const fail1 = await request(app).post(`/api/v1/monitors/${monitorId}/check`);
+    expect(fail1.status).toBe(200);
+    expect(fail1.body.data.checkResult.status).toBe('DOWN');
+    expect(fail1.body.data.checkResult.statusCode).toBe(500);
+    expect(fail1.body.data.monitorStatus).toBe('DOWN');
+
+    // Second failing check -> does NOT create duplicate OPEN incident
+    const fail2 = await request(app).post(`/api/v1/monitors/${monitorId}/check`);
+    expect(fail2.status).toBe(200);
+    expect(fail2.body.data.checkResult.status).toBe('DOWN');
+
+    const openIncidents = await request(app).get(`/api/v1/incidents?status=OPEN`);
+    expect(openIncidents.status).toBe(200);
+    expect(openIncidents.body.data).toHaveLength(1);
+    expect(openIncidents.body.data[0].monitorId).toBe(monitorId);
+    expect(openIncidents.body.data[0].status).toBe('OPEN');
+
+    // Pause while incident is OPEN -> incident remains OPEN, manual check rejected
+    const paused = await request(app).post(`/api/v1/monitors/${monitorId}/pause`);
+    expect(paused.status).toBe(200);
+    expect(paused.body.data.currentStatus).toBe('PAUSED');
+
+    const stillOpen = await request(app).get(`/api/v1/incidents?status=OPEN`);
+    expect(stillOpen.body.data).toHaveLength(1);
+
+    const checkWhilePaused = await request(app).post(`/api/v1/monitors/${monitorId}/check`);
+    expect(checkWhilePaused.status).toBe(409);
+    expect(checkWhilePaused.body.error.code).toBe('MONITOR_PAUSED');
+
+    // Resume and simulate recovery (update DB url directly to keep history intact for recovery test)
+    const resumed = await request(app).post(`/api/v1/monitors/${monitorId}/resume`);
+    expect(resumed.status).toBe(200);
+    expect(resumed.body.data.currentStatus).toBe('PENDING');
+
+    await MonitorModel.updateOne({ _id: monitorId }, { $set: { url: `${fixture.baseUrl}/ok` } });
+
+    const recovered = await request(app).post(`/api/v1/monitors/${monitorId}/check`);
+    expect(recovered.status).toBe(200);
+    expect(recovered.body.data.checkResult.status).toBe('UP');
+    expect(recovered.body.data.monitorStatus).toBe('UP');
+
+    const resolvedIncidents = await request(app).get(`/api/v1/incidents?status=RESOLVED`);
+    expect(resolvedIncidents.status).toBe(200);
+    expect(resolvedIncidents.body.data).toHaveLength(1);
+    expect(resolvedIncidents.body.data[0].durationMs).toBeGreaterThanOrEqual(0);
+    expect(resolvedIncidents.body.data[0].resolvedAt).not.toBeNull();
+
+    // Verify check history pagination
+    const page1 = await request(app).get(`/api/v1/monitors/${monitorId}/checks?page=1&limit=2`);
+    expect(page1.status).toBe(200);
+    expect(page1.body.data).toHaveLength(2);
+    expect(page1.body.meta.total).toBe(3);
+    expect(page1.body.meta.totalPages).toBe(2);
+    expect(page1.body.data[0].status).toBe('UP'); // newest first
+
+    // Deleting monitor cascades check results and incidents
+    await request(app).delete(`/api/v1/monitors/${monitorId}`);
+    expect(await CheckResultModel.countDocuments({ monitorId })).toBe(0);
+    expect(await IncidentModel.countDocuments({ monitorId })).toBe(0);
+  });
+
+  it('requires confirmation opt-in when explicitly passing confirmReset=false and resets history on URL change', async () => {
+    const created = await request(app).post('/api/v1/monitors').send({
+      name: 'Reset Test',
+      url: `${fixture.baseUrl}/error-500`,
+    });
+    const monitorId = created.body.data.id as string;
+
+    await request(app).post(`/api/v1/monitors/${monitorId}/check`);
+    expect(await CheckResultModel.countDocuments({ monitorId })).toBe(1);
+    expect(await IncidentModel.countDocuments({ monitorId })).toBe(1);
+
+    const rejected = await request(app)
+      .patch(`/api/v1/monitors/${monitorId}`)
+      .send({ url: `${fixture.baseUrl}/ok`, confirmReset: false });
+    expect(rejected.status).toBe(409);
+    expect(rejected.body.error.code).toBe('TARGET_CHANGE_CONFIRMATION_REQUIRED');
+
+    const confirmed = await request(app)
+      .patch(`/api/v1/monitors/${monitorId}`)
+      .send({ url: `${fixture.baseUrl}/ok`, confirmReset: true });
+    expect(confirmed.status).toBe(200);
+    expect(confirmed.body.meta.historyReset).toBe(true);
+    expect(confirmed.body.data.currentStatus).toBe('PENDING');
+    expect(await CheckResultModel.countDocuments({ monitorId })).toBe(0);
+    expect(await IncidentModel.countDocuments({ monitorId })).toBe(0);
+  });
+
+  it('prevents overlapping concurrent checks on the same monitor', async () => {
+    const created = await request(app).post('/api/v1/monitors').send({
+      name: 'Slow Endpoint',
+      url: `${fixture.baseUrl}/medium`,
+      intervalSeconds: 30,
+      timeoutMs: 3000,
+    });
+    const monitorId = created.body.data.id as string;
+
+    const first = request(app).post(`/api/v1/monitors/${monitorId}/check`).then((r) => r);
+    // Give the first request a moment to acquire the MongoDB lease
+    await new Promise((resolve) => setTimeout(resolve, 60));
+    const second = await request(app).post(`/api/v1/monitors/${monitorId}/check`);
+
+    expect(second.status).toBe(409);
+    expect(second.body.error.code).toBe('CHECK_IN_PROGRESS');
+
+    const firstRes = await first;
+    expect(firstRes.status).toBe(200);
+    expect(firstRes.body.data.checkResult.status).toBe('UP');
+  });
+
+  it('discards stale in-flight probe results if the monitor is paused mid-flight', async () => {
+    const created = await request(app).post('/api/v1/monitors').send({
+      name: 'Race Guard',
+      url: `${fixture.baseUrl}/ok`,
+    });
+    const monitorId = created.body.data.id as string;
+
+    const outcome = await executeMonitorCheck(monitorId, 'AUTO', async () => {
+      await request(app).post(`/api/v1/monitors/${monitorId}/pause`);
+      return {
+        status: 'DOWN',
+        statusCode: 500,
+        responseTimeMs: 42,
+        failureCategory: 'HTTP_ERROR',
+        errorMessage: 'Simulated stale failure',
+        checkedAt: new Date(),
+      };
+    });
+
+    expect(outcome.skipped).toBe(true);
+    const refreshed = await request(app).get(`/api/v1/monitors/${monitorId}`);
+    expect(refreshed.body.data.monitor.currentStatus).toBe('PAUSED');
+    expect(await CheckResultModel.countDocuments({ monitorId })).toBe(0);
+    expect(await IncidentModel.countDocuments({ monitorId })).toBe(0);
+  });
+
+  it('computes accurate empty and mixed dashboard/monitor analytics excluding failures from latency', async () => {
+    // Empty database returns null (UI displays N/A), never misleading zero
+    const emptyStats = await request(app).get('/api/v1/dashboard/stats?range=24h');
+    expect(emptyStats.status).toBe(200);
+    expect(emptyStats.body.data.metrics.uptimePercentage).toBeNull();
+    expect(emptyStats.body.data.metrics.avgResponseTimeMs).toBeNull();
+    expect(emptyStats.body.data.counts.total).toBe(0);
+
+    const monitorRes = await request(app).post('/api/v1/monitors').send({
+      name: 'Analytics API',
+      url: `${fixture.baseUrl}/ok`,
+    });
+    const monitorId = new mongoose.Types.ObjectId(monitorRes.body.data.id as string);
+    const now = Date.now();
+
+    await CheckResultModel.insertMany([
+      {
+        monitorId,
+        status: 'UP',
+        statusCode: 200,
+        responseTimeMs: 100,
+        failureCategory: null,
+        errorMessage: null,
+        source: 'AUTO',
+        checkedAt: new Date(now - 5 * 60_000),
+      },
+      {
+        monitorId,
+        status: 'UP',
+        statusCode: 200,
+        responseTimeMs: 200,
+        failureCategory: null,
+        errorMessage: null,
+        source: 'AUTO',
+        checkedAt: new Date(now - 4 * 60_000),
+      },
+      {
+        monitorId,
+        status: 'DOWN',
+        statusCode: 503,
+        responseTimeMs: 900,
+        failureCategory: 'HTTP_ERROR',
+        errorMessage: 'Service unavailable',
+        source: 'AUTO',
+        checkedAt: new Date(now - 3 * 60_000),
+      },
+      {
+        monitorId,
+        status: 'UP',
+        statusCode: 200,
+        responseTimeMs: 300,
+        failureCategory: null,
+        errorMessage: null,
+        source: 'MANUAL',
+        checkedAt: new Date(now - 2 * 60_000),
+      },
+    ]);
+
+    // Pause the monitor to verify historical checks remain included in dashboard analytics
+    await request(app).post(`/api/v1/monitors/${monitorId.toString()}/pause`);
+
+    const stats = await request(app).get('/api/v1/dashboard/stats?range=1h');
+    expect(stats.status).toBe(200);
+    expect(stats.body.data.counts.paused).toBe(1);
+    expect(stats.body.data.metrics.totalChecks).toBe(4);
+    expect(stats.body.data.metrics.successfulChecks).toBe(3);
+    expect(stats.body.data.metrics.failedChecks).toBe(1);
+    expect(stats.body.data.metrics.uptimePercentage).toBe(75);
+    // Average of [100, 200, 300] = 200 (900ms failure excluded!)
+    expect(stats.body.data.metrics.avgResponseTimeMs).toBe(200);
+
+    const detail = await request(app).get(`/api/v1/monitors/${monitorId.toString()}?range=1h`);
+    expect(detail.status).toBe(200);
+    expect(detail.body.data.metrics.minResponseTimeMs).toBe(100);
+    expect(detail.body.data.metrics.maxResponseTimeMs).toBe(300);
+    const failedPoint = detail.body.data.latencySeries.find(
+      (p: { status: string }) => p.status === 'DOWN',
+    );
+    expect(failedPoint.responseTimeMs).toBeNull();
+  });
+});

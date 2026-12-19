@@ -27,9 +27,10 @@ const activeChecks = new Set<Promise<unknown>>();
 
 function trackCheck<T>(promise: Promise<T>): Promise<T> {
   activeChecks.add(promise);
-  promise.finally(() => {
+  const cleanup = () => {
     activeChecks.delete(promise);
-  });
+  };
+  promise.then(cleanup, cleanup);
   return promise;
 }
 
