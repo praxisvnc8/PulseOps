@@ -63,13 +63,23 @@ This file records genuine engineering activities performed with the **Frigga Cod
 
 ## Activity 3 — Automated Test Suite Expansion & Review
 
-- **Status:** `PENDING`
-- **Target Milestone:** After Phase 5 (Initial Vitest suite passing)
-- **Suggested CodeZero Prompt (run in VS Code):**
+- **Status:** `COMPLETED` (`2026-12-19`)
+- **CodeZero Prompt Used:**
   > Review `backend/tests/` and identify untested edge cases in monitor validation, incident duplicate prevention, pause/resume behavior while an incident is open, timeout/DNS failure categorization, and analytics uptime/latency calculations (including empty data windows). Suggest or draft concise Vitest test cases using the existing local fixture helpers without relying on external public APIs.
-- **Assistance Provided:** _Pending developer execution in CodeZero._
-- **Independent Review & Verification:** _Pending._
-- **Outcome / Affected Files / Commit:** _Pending._
+- **Assistance Provided (Genuine CodeZero Suggestions):**
+  1. Validation boundary tests (name/URL length, interval, timeout, status codes) plus reverse cross-field PATCH tests (`intervalSeconds: 15` against existing `timeoutMs: 20000`, `expectedStatusMin: 300` against default `299`).
+  2. Concurrent `handleCheckIncidentTransition` calls verifying MongoDB's partial unique index allows exactly one `OPEN` incident.
+  3. Failing check after resuming a monitor with an existing `OPEN` incident (verifying it remains open with no duplicate).
+  4. Mocked DNS resolver rejections (`ENOTFOUND`, `EAI_AGAIN`) verifying `DOWN`, `statusCode: null`, and `DNS_ERROR`.
+  5. Analytics out-of-window (`1h` containing only an older check) and `DOWN`-only window (`0%` uptime, `null` latency stats, `null` series point).
+- **Independent Review & Developer Decisions:**
+  - Accepted and implemented all 5 test additions using existing local fixtures and mocks (zero external API dependency).
+  - Noted that CodeZero's comment saying plain `z.object` schemas still strip unknown keys was stale relative to Activity 1 commit `9e8d504`, where `.strict()` had already been applied and tested.
+- **Verification:** Ran `backend` `npm run typecheck` and `npm test`.
+- **Outcome / Affected Files:**
+  - `backend/tests/unit/monitorValidators.test.ts`
+  - `backend/tests/unit/httpProbeService.test.ts`
+  - `backend/tests/integration/apiAndEngine.test.ts`
 
 ---
 

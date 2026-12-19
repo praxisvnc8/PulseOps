@@ -19,6 +19,7 @@ let CheckResultModel: typeof import('../../src/models/CheckResult').CheckResultM
 let IncidentModel: typeof import('../../src/models/Incident').IncidentModel;
 let executeMonitorCheck: typeof import('../../src/services/monitoringService').executeMonitorCheck;
 let releaseAllOwnedLocks: typeof import('../../src/services/monitoringService').releaseAllOwnedLocks;
+let handleCheckIncidentTransition: typeof import('../../src/services/incidentService').handleCheckIncidentTransition;
 
 describe('PulseOps API & Monitoring Engine Integration', () => {
   beforeAll(async () => {
@@ -36,6 +37,8 @@ describe('PulseOps API & Monitoring Engine Integration', () => {
     IncidentModel = incidentMod.IncidentModel;
     executeMonitorCheck = monitoringMod.executeMonitorCheck;
     releaseAllOwnedLocks = monitoringMod.releaseAllOwnedLocks;
+    handleCheckIncidentTransition = (await import('../../src/services/incidentService'))
+      .handleCheckIncidentTransition;
 
     await connectDatabase(process.env.MONGODB_URI!);
     await Promise.all([
@@ -141,6 +144,27 @@ describe('PulseOps API & Monitoring Engine Integration', () => {
     expect(badPatch.status).toBe(400);
     expect(badPatch.body.error.code).toBe('VALIDATION_ERROR');
 
+    // Reject reverse cross-field PATCH (expectedStatusMin > default expectedStatusMax 299)
+    const badStatusPatch = await request(app)
+      .patch(`/api/v1/monitors/${monitorId}`)
+      .send({ expectedStatusMin: 300 });
+    expect(badStatusPatch.status).toBe(400);
+    expect(badStatusPatch.body.error.code).toBe('VALIDATION_ERROR');
+
+    // Reject reverse interval PATCH (intervalSeconds 15s <= existing timeout 20000ms)
+    const highTimeoutMonitor = await request(app).post('/api/v1/monitors').send({
+      name: 'High Timeout Monitor',
+      url: `${fixture.baseUrl}/ok`,
+      intervalSeconds: 60,
+      timeoutMs: 20000,
+    });
+    const badIntervalPatch = await request(app)
+      .patch(`/api/v1/monitors/${highTimeoutMonitor.body.data.id as string}`)
+      .send({ intervalSeconds: 15 });
+    expect(badIntervalPatch.status).toBe(400);
+    expect(badIntervalPatch.body.error.code).toBe('VALIDATION_ERROR');
+    await request(app).delete(`/api/v1/monitors/${highTimeoutMonitor.body.data.id as string}`);
+
     // Update non-target field cleanly
     const updated = await request(app)
       .patch(`/api/v1/monitors/${monitorId}`)
@@ -197,11 +221,17 @@ describe('PulseOps API & Monitoring Engine Integration', () => {
     expect(checkWhilePaused.status).toBe(409);
     expect(checkWhilePaused.body.error.code).toBe('MONITOR_PAUSED');
 
-    // Resume and simulate recovery (update DB url directly to keep history intact for recovery test)
+    // Resume and verify a subsequent failure keeps the same incident OPEN without duplicates
     const resumed = await request(app).post(`/api/v1/monitors/${monitorId}/resume`);
     expect(resumed.status).toBe(200);
     expect(resumed.body.data.currentStatus).toBe('PENDING');
 
+    const failAfterResume = await request(app).post(`/api/v1/monitors/${monitorId}/check`);
+    expect(failAfterResume.status).toBe(200);
+    expect(failAfterResume.body.data.checkResult.status).toBe('DOWN');
+    expect((await request(app).get('/api/v1/incidents?status=OPEN')).body.data).toHaveLength(1);
+
+    // Simulate recovery (update DB url directly to keep history intact for recovery test)
     await MonitorModel.updateOne({ _id: monitorId }, { $set: { url: `${fixture.baseUrl}/ok` } });
 
     const recovered = await request(app).post(`/api/v1/monitors/${monitorId}/check`);
@@ -219,7 +249,7 @@ describe('PulseOps API & Monitoring Engine Integration', () => {
     const page1 = await request(app).get(`/api/v1/monitors/${monitorId}/checks?page=1&limit=2`);
     expect(page1.status).toBe(200);
     expect(page1.body.data).toHaveLength(2);
-    expect(page1.body.meta.total).toBe(3);
+    expect(page1.body.meta.total).toBe(4);
     expect(page1.body.meta.totalPages).toBe(2);
     expect(page1.body.data[0].status).toBe('UP'); // newest first
 
@@ -227,6 +257,24 @@ describe('PulseOps API & Monitoring Engine Integration', () => {
     await request(app).delete(`/api/v1/monitors/${monitorId}`);
     expect(await CheckResultModel.countDocuments({ monitorId })).toBe(0);
     expect(await IncidentModel.countDocuments({ monitorId })).toBe(0);
+  });
+
+  it('prevents duplicate OPEN incidents under concurrent transitions', async () => {
+    const created = await request(app).post('/api/v1/monitors').send({
+      name: 'Concurrent Incident Test',
+      url: `${fixture.baseUrl}/error-500`,
+    });
+    const monitorObjectId = new mongoose.Types.ObjectId(created.body.data.id as string);
+    const checkedAt = new Date();
+
+    await Promise.all([
+      handleCheckIncidentTransition(monitorObjectId, 'DOWN', 'HTTP 500', checkedAt),
+      handleCheckIncidentTransition(monitorObjectId, 'DOWN', 'HTTP 500', checkedAt),
+      handleCheckIncidentTransition(monitorObjectId, 'DOWN', 'HTTP 500', checkedAt),
+      handleCheckIncidentTransition(monitorObjectId, 'DOWN', 'HTTP 500', checkedAt),
+    ]);
+
+    expect(await IncidentModel.countDocuments({ monitorId: monitorObjectId, status: 'OPEN' })).toBe(1);
   });
 
   it('requires explicit confirmReset=true on URL/method change, rejects unknown keys, and rolls back on deletion failure', async () => {
@@ -476,5 +524,55 @@ describe('PulseOps API & Monitoring Engine Integration', () => {
       (p: { status: string }) => p.status === 'DOWN',
     );
     expect(failedPoint.responseTimeMs).toBeNull();
+  });
+
+  it('handles out-of-window checks and DOWN-only windows accurately in analytics', async () => {
+    const monitorRes = await request(app).post('/api/v1/monitors').send({
+      name: 'Window Edge Monitor',
+      url: `${fixture.baseUrl}/error-500`,
+    });
+    const monitorId = new mongoose.Types.ObjectId(monitorRes.body.data.id as string);
+    const now = Date.now();
+
+    // Older check outside the 1h window
+    await CheckResultModel.create({
+      monitorId,
+      status: 'UP',
+      statusCode: 200,
+      responseTimeMs: 55,
+      failureCategory: null,
+      errorMessage: null,
+      source: 'AUTO',
+      checkedAt: new Date(now - 2 * 60 * 60_000),
+    });
+
+    const emptyWindow = await request(app).get(`/api/v1/monitors/${monitorId.toString()}?range=1h`);
+    expect(emptyWindow.status).toBe(200);
+    expect(emptyWindow.body.data.metrics.totalChecks).toBe(0);
+    expect(emptyWindow.body.data.metrics.uptimePercentage).toBeNull();
+    expect(emptyWindow.body.data.metrics.avgResponseTimeMs).toBeNull();
+    expect(emptyWindow.body.data.latencySeries).toHaveLength(0);
+
+    // Add a DOWN-only check inside the 1h window
+    await CheckResultModel.create({
+      monitorId,
+      status: 'DOWN',
+      statusCode: 500,
+      responseTimeMs: 320,
+      failureCategory: 'HTTP_ERROR',
+      errorMessage: 'Server error',
+      source: 'AUTO',
+      checkedAt: new Date(now - 2 * 60_000),
+    });
+
+    const downOnly = await request(app).get(`/api/v1/monitors/${monitorId.toString()}?range=1h`);
+    expect(downOnly.status).toBe(200);
+    expect(downOnly.body.data.metrics.totalChecks).toBe(1);
+    expect(downOnly.body.data.metrics.uptimePercentage).toBe(0);
+    expect(downOnly.body.data.metrics.avgResponseTimeMs).toBeNull();
+    expect(downOnly.body.data.metrics.minResponseTimeMs).toBeNull();
+    expect(downOnly.body.data.metrics.maxResponseTimeMs).toBeNull();
+    expect(downOnly.body.data.latencySeries).toHaveLength(1);
+    expect(downOnly.body.data.latencySeries[0].responseTimeMs).toBeNull();
   });
 });

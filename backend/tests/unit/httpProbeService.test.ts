@@ -216,4 +216,27 @@ describe('httpProbeService', () => {
     expect(result.errorMessage).toContain('DNS lookup');
     expect(elapsed).toBeLessThan(600);
   });
+
+  it('categorizes ENOTFOUND and EAI_AGAIN DNS errors as DNS_ERROR', async () => {
+    for (const code of ['ENOTFOUND', 'EAI_AGAIN'] as const) {
+      const err = Object.assign(new Error(`getaddrinfo ${code}`), { code });
+      const spy = vi.spyOn(ipSecurity, 'resolveAndValidateHost').mockRejectedValueOnce(err);
+
+      const result = await probeHttpEndpoint({
+        url: 'https://missing-host.invalid/health',
+        method: 'GET',
+        timeoutMs: 2000,
+        expectedStatusMin: 200,
+        expectedStatusMax: 299,
+        allowPrivateTargets: false,
+        maxResponseBytes: 65536,
+      });
+      spy.mockRestore();
+
+      expect(result.status).toBe('DOWN');
+      expect(result.statusCode).toBeNull();
+      expect(result.failureCategory).toBe('DNS_ERROR');
+      expect(result.errorMessage).toContain(code);
+    }
+  });
 });
