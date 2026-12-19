@@ -141,7 +141,7 @@ export async function listIncidents(params: {
       page: params.page,
       limit: params.limit,
       total,
-      totalPages: Math.max(1, Math.ceil(total / params.limit)),
+      totalPages: total === 0 ? 0 : Math.ceil(total / params.limit),
     },
   };
 }

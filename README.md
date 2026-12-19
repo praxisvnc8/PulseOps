@@ -244,11 +244,11 @@ Primary implementation, architecture scaffolding, backend/frontend development, 
 
 ## Frigga CodeZero Activities (3–5 Required)
 
-> **Status:** All CodeZero activities are currently **PENDING** developer execution in VS Code (`frigga.code0`), because the autonomous agent session does not have direct tool access to invoke the VS Code extension. No activity has been fabricated.
+> **Status:** Activity 1 is `COMPLETED` (`2026-12-19`); Activities 2–4 remain `PENDING` developer execution in VS Code (`frigga.code0`). No activity has been fabricated.
 
-Prepared prompts and tracking templates live in [docs/code0-usage.md](docs/code0-usage.md):
+Prepared prompts and tracking logs live in [docs/code0-usage.md](docs/code0-usage.md):
 
-1. **Activity 1 — Backend Architecture, Validation & API Review** (`PENDING`)
+1. **Activity 1 — Backend Architecture, Validation & API Review** (`COMPLETED` — verified and fixed strict Zod schemas, explicit `confirmReset: true`, sequential delete with compensating rollback, consistent `ZodError` detail envelopes, and `totalPages: 0` on empty results)
 2. **Activity 2 — Monitoring Engine Concurrency, Timeout & SSRF Analysis** (`PENDING`)
 3. **Activity 3 — Automated Test Suite Expansion & Review** (`PENDING`)
 4. **Activity 4 — Final Codebase Maintainability & Integration Audit** (`PENDING`)

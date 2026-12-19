@@ -37,7 +37,7 @@ Base URL (local development): `http://127.0.0.1:4000/api/v1`
 | 404 | `ROUTE_NOT_FOUND` | Unknown endpoint path or method. |
 | 409 | `CHECK_IN_PROGRESS` | Manual check requested while another check holds the monitor lease. |
 | 409 | `MONITOR_PAUSED` | Manual check requested while the monitor is paused. |
-| 409 | `TARGET_CHANGE_CONFIRMATION_REQUIRED` | `url` or `method` changed with `confirmReset: false`. |
+| 409 | `TARGET_CHANGE_CONFIRMATION_REQUIRED` | `url` or `method` changed without `confirmReset: true`. |
 | 409 | `DUPLICATE_RESOURCE` | Conflicting unique record (e.g., concurrent open incident). |
 | 500 | `INTERNAL_SERVER_ERROR` | Unexpected error (stack traces are never exposed). |
 | 503 | Degraded health payload | Database is not connected on `/api/v1/health`. |
@@ -109,9 +109,9 @@ Returns monitor configuration, analytics summary, latency time series (last 60 c
 ---
 
 ### `PATCH /api/v1/monitors/:id`
-Updates one or more monitor fields. Validates cross-field constraints against the **merged** monitor configuration.
-- Changing `url` or `method` resets `currentStatus` (`PENDING`/`PAUSED`), clears latest metrics, deletes prior check history & incidents, and increments `configVersion`.
-- Passing `confirmReset: false` alongside a `url` or `method` change returns `409 TARGET_CHANGE_CONFIRMATION_REQUIRED`.
+Updates one or more monitor fields. All body, query, and param schemas use strict validation (unknown keys return `400 VALIDATION_ERROR`). Validates cross-field constraints against the **merged** monitor configuration.
+- Changing `url` or `method` requires explicit `confirmReset: true`; omitting it or passing `false` returns `409 TARGET_CHANGE_CONFIRMATION_REQUIRED`.
+- Confirmed target changes reset `currentStatus` (`PENDING`/`PAUSED`), clear latest metrics, delete prior check history & incidents, and increment `configVersion`. On standalone MongoDB (no replica set), a compensating rollback restores the previous monitor snapshot if deletion fails.
 - **200 OK** returns updated monitor DTO with `meta: { "historyReset": true | false }`.
 
 ---

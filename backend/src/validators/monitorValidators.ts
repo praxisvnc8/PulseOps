@@ -62,6 +62,7 @@ export const createMonitorSchema = z
       .default(299),
     enabled: z.boolean().default(true),
   })
+  .strict()
   .superRefine((data, ctx) => {
     if (data.timeoutMs >= data.intervalSeconds * 1000) {
       ctx.addIssue({
@@ -111,6 +112,7 @@ export const updateMonitorSchema = z
     enabled: z.boolean().optional(),
     confirmReset: z.boolean().optional(),
   })
+  .strict()
   .refine(
     (data) => {
       const keys = Object.keys(data).filter((k) => k !== 'confirmReset');
@@ -119,20 +121,24 @@ export const updateMonitorSchema = z
     { message: 'At least one field must be provided for update' },
   );
 
-export const listMonitorsQuerySchema = z.object({
-  search: z.string().trim().max(200).optional(),
-  status: monitorStatusSchema.optional(),
-  sortBy: z
-    .enum(['name', 'status', 'responseTime', 'lastCheckedAt', 'createdAt'])
-    .default('createdAt'),
-  sortOrder: z.enum(['asc', 'desc']).default('desc'),
-  range: z.enum(['1h', '24h', '7d']).default('24h'),
-});
+export const listMonitorsQuerySchema = z
+  .object({
+    search: z.string().trim().max(200).optional(),
+    status: monitorStatusSchema.optional(),
+    sortBy: z
+      .enum(['name', 'status', 'responseTime', 'lastCheckedAt', 'createdAt'])
+      .default('createdAt'),
+    sortOrder: z.enum(['asc', 'desc']).default('desc'),
+    range: z.enum(['1h', '24h', '7d']).default('24h'),
+  })
+  .strict();
 
-export const listIncidentsQuerySchema = paginationQuerySchema.extend({
-  status: z.enum(['OPEN', 'RESOLVED']).optional(),
-  monitorId: objectIdSchema.optional(),
-});
+export const listIncidentsQuerySchema = paginationQuerySchema
+  .extend({
+    status: z.enum(['OPEN', 'RESOLVED']).optional(),
+    monitorId: objectIdSchema.optional(),
+  })
+  .strict();
 
 export type CreateMonitorInput = z.infer<typeof createMonitorSchema>;
 export type UpdateMonitorInput = z.infer<typeof updateMonitorSchema>;

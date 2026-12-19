@@ -29,6 +29,7 @@ export const errorHandler: ErrorRequestHandler = (err: unknown, req, res, _next)
         code: 'VALIDATION_ERROR',
         message: 'Request validation failed',
         details: err.issues.map((issue) => ({
+          location: 'unknown',
           field: issue.path.join('.') || 'root',
           message: issue.message,
         })),

@@ -1,7 +1,7 @@
 import type { Express } from 'express';
 import mongoose from 'mongoose';
 import request from 'supertest';
-import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { startFixtureServer, type FixtureServer } from '../helpers/fixtureServer';
 
 process.env.NODE_ENV = 'test';
@@ -227,22 +227,58 @@ describe('PulseOps API & Monitoring Engine Integration', () => {
     expect(await IncidentModel.countDocuments({ monitorId })).toBe(0);
   });
 
-  it('requires confirmation opt-in when explicitly passing confirmReset=false and resets history on URL change', async () => {
+  it('requires explicit confirmReset=true on URL/method change, rejects unknown keys, and rolls back on deletion failure', async () => {
+    const emptyIncidents = await request(app).get('/api/v1/incidents');
+    expect(emptyIncidents.status).toBe(200);
+    expect(emptyIncidents.body.meta.total).toBe(0);
+    expect(emptyIncidents.body.meta.totalPages).toBe(0);
+
+    const unknownQuery = await request(app).get('/api/v1/monitors?unknownParam=1');
+    expect(unknownQuery.status).toBe(400);
+    expect(unknownQuery.body.error.code).toBe('VALIDATION_ERROR');
+
     const created = await request(app).post('/api/v1/monitors').send({
       name: 'Reset Test',
       url: `${fixture.baseUrl}/error-500`,
     });
     const monitorId = created.body.data.id as string;
 
+    const emptyChecks = await request(app).get(`/api/v1/monitors/${monitorId}/checks`);
+    expect(emptyChecks.status).toBe(200);
+    expect(emptyChecks.body.meta.total).toBe(0);
+    expect(emptyChecks.body.meta.totalPages).toBe(0);
+
     await request(app).post(`/api/v1/monitors/${monitorId}/check`);
     expect(await CheckResultModel.countDocuments({ monitorId })).toBe(1);
     expect(await IncidentModel.countDocuments({ monitorId })).toBe(1);
 
-    const rejected = await request(app)
+    const rejectedOmitted = await request(app)
+      .patch(`/api/v1/monitors/${monitorId}`)
+      .send({ url: `${fixture.baseUrl}/ok` });
+    expect(rejectedOmitted.status).toBe(409);
+    expect(rejectedOmitted.body.error.code).toBe('TARGET_CHANGE_CONFIRMATION_REQUIRED');
+
+    const rejectedFalse = await request(app)
       .patch(`/api/v1/monitors/${monitorId}`)
       .send({ url: `${fixture.baseUrl}/ok`, confirmReset: false });
-    expect(rejected.status).toBe(409);
-    expect(rejected.body.error.code).toBe('TARGET_CHANGE_CONFIRMATION_REQUIRED');
+    expect(rejectedFalse.status).toBe(409);
+    expect(rejectedFalse.body.error.code).toBe('TARGET_CHANGE_CONFIRMATION_REQUIRED');
+
+    // Simulate cascading delete failure and verify compensating rollback restores monitor fields
+    const deleteSpy = vi
+      .spyOn(CheckResultModel, 'deleteMany')
+      .mockRejectedValueOnce(new Error('Simulated delete failure'));
+    const failedReset = await request(app)
+      .patch(`/api/v1/monitors/${monitorId}`)
+      .send({ url: `${fixture.baseUrl}/ok`, confirmReset: true });
+    expect(failedReset.status).toBe(500);
+    deleteSpy.mockRestore();
+
+    const rolledBack = await MonitorModel.findById(monitorId).lean();
+    expect(rolledBack?.url).toBe(`${fixture.baseUrl}/error-500`);
+    expect(rolledBack?.currentStatus).toBe('DOWN');
+    expect(await CheckResultModel.countDocuments({ monitorId })).toBe(1);
+    expect(await IncidentModel.countDocuments({ monitorId })).toBe(1);
 
     const confirmed = await request(app)
       .patch(`/api/v1/monitors/${monitorId}`)

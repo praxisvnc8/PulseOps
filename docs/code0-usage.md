@@ -8,13 +8,30 @@ This file records genuine engineering activities performed with the **Frigga Cod
 
 ## Activity 1 — Backend Architecture, Validation & API Review
 
-- **Status:** `PENDING`
-- **Target Milestone:** After Phase 3 (Core Backend complete)
-- **Suggested CodeZero Prompt (run in VS Code):**
+- **Status:** `COMPLETED` (`2026-12-19`)
+- **CodeZero Prompt Used:**
   > Review the PulseOps backend under `backend/src/` (specifically `routes/`, `controllers/`, `services/`, `validators/`, and `middleware/`). Check for gaps in Zod validation, inconsistent HTTP status codes or error envelopes, ObjectId handling, URL/method change reset semantics, and Express middleware ordering. List concrete issues ranked by severity with file paths and line numbers.
-- **Assistance Provided:** _Pending developer execution in CodeZero._
-- **Independent Review & Verification:** _Pending._
-- **Outcome / Affected Files / Commit:** _Pending._
+- **Assistance Provided (Genuine CodeZero Findings):**
+  1. **High** (`monitorService.ts:227-232`): Target-change confirmation only rejected `confirmReset === false`, allowing omitted `confirmReset` to reset check history and incidents without explicit confirmation.
+  2. **High** (`monitorService.ts:273-298`): Monitor update committed before deleting associated `CheckResult` and `Incident` documents, risking partial state on delete failure.
+  3. **Medium** (`monitorValidators.ts`, `commonValidators.ts`): Plain `z.object(...)` schemas silently stripped unknown keys/typos instead of rejecting them.
+  4. **Medium** (`errorHandler.ts:26-38` vs `validate.ts:16-61`): Fallback `ZodError` details omitted `location`, creating an inconsistent validation detail envelope.
+  5. **Medium** (`monitorService.ts:392-398`, `incidentService.ts:137-145`): Pagination returned `totalPages: 1` when `total === 0` instead of `0`.
+  - Also confirmed no defects in ObjectId validation, middleware ordering, URL/method `configVersion` reset handling, and 404/operational error envelopes.
+- **Independent Review & Developer Decisions:**
+  - Verified all 5 findings directly against the source code and accepted all 5.
+  - **Nuance on Finding 2:** Rather than introducing a MongoDB multi-document transaction (which fails on standalone local `mongod` in `compose.yaml` without a replica set), implemented sequential deletion (`CheckResult` then `Incident`) with a snapshot compensating rollback of the monitor document on failure. The rollback test also caught that using `Promise.all(...)` would still execute `deleteIncidentsForMonitor` when `CheckResultModel.deleteMany` threw; switching to sequential deletes fixed that. True cross-collection ACID atomicity remains a replica-set deployment enhancement.
+  - Confirmed the React frontend (`MonitorFormPage.tsx` and `pulseOpsApi.ts`) already sends `confirmReset: true` on target changes and sends no extra keys that `.strict()` would reject.
+- **Verification:** Ran `backend` `npm run typecheck`, `npm test` (added assertions for omitted `confirmReset`, unknown fields, `totalPages: 0`, and simulated delete-failure rollback), `npm run build`, and `frontend` `npm run lint && npm run build`.
+- **Outcome / Affected Files:**
+  - `backend/src/services/monitorService.ts`
+  - `backend/src/services/incidentService.ts`
+  - `backend/src/validators/commonValidators.ts`
+  - `backend/src/validators/monitorValidators.ts`
+  - `backend/src/middleware/errorHandler.ts`
+  - `backend/tests/unit/monitorValidators.test.ts`
+  - `backend/tests/integration/apiAndEngine.test.ts`
+  - `docs/api-reference.md`
 
 ---
 

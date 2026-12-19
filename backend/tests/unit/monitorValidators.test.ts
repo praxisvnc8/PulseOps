@@ -67,9 +67,17 @@ describe('monitorValidators', () => {
     ).toBe(false);
   });
 
-  it('rejects empty update payloads', () => {
+  it('rejects empty update payloads and unknown keys', () => {
     expect(updateMonitorSchema.safeParse({}).success).toBe(false);
     expect(updateMonitorSchema.safeParse({ confirmReset: true }).success).toBe(false);
     expect(updateMonitorSchema.safeParse({ name: 'Renamed' }).success).toBe(true);
+    expect(updateMonitorSchema.safeParse({ name: 'Renamed', nmae: 'Typo' }).success).toBe(false);
+    expect(
+      createMonitorSchema.safeParse({
+        name: 'Typo Check',
+        url: 'https://api.example.com',
+        intervlSeconds: 30,
+      }).success,
+    ).toBe(false);
   });
 });

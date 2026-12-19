@@ -224,11 +224,11 @@ export async function updateMonitor(
   const methodChanged = input.method !== undefined && input.method !== existing.method;
   const targetChanged = urlChanged || methodChanged;
 
-  if (targetChanged && input.confirmReset === false) {
+  if (targetChanged && input.confirmReset !== true) {
     throw new AppError(
       409,
       'TARGET_CHANGE_CONFIRMATION_REQUIRED',
-      'Changing the endpoint URL or HTTP method resets monitoring history and incident state. Confirm to continue.',
+      'Changing the endpoint URL or HTTP method resets monitoring history and incident state. Pass confirmReset: true to confirm.',
     );
   }
 
@@ -279,6 +279,25 @@ export async function updateMonitor(
     ...(shouldBumpVersion ? { $inc: { configVersion: 1 } } : {}),
   };
 
+  const previousSnapshot = {
+    name: existing.name,
+    url: existing.url,
+    description: existing.description,
+    method: existing.method,
+    intervalSeconds: existing.intervalSeconds,
+    timeoutMs: existing.timeoutMs,
+    expectedStatusMin: existing.expectedStatusMin,
+    expectedStatusMax: existing.expectedStatusMax,
+    enabled: existing.enabled,
+    currentStatus: existing.currentStatus,
+    lastCheckedAt: existing.lastCheckedAt,
+    nextCheckAt: existing.nextCheckAt,
+    latestResponseTimeMs: existing.latestResponseTimeMs,
+    latestStatusCode: existing.latestStatusCode,
+    configVersion: existing.configVersion,
+    lockUntil: existing.lockUntil,
+  };
+
   const updated = await MonitorModel.findByIdAndUpdate(id, updateOp, {
     new: true,
     runValidators: true,
@@ -289,10 +308,19 @@ export async function updateMonitor(
   }
 
   if (targetChanged) {
-    await Promise.all([
-      CheckResultModel.deleteMany({ monitorId: updated._id }),
-      deleteIncidentsForMonitor(updated._id),
-    ]);
+    // Standalone MongoDB does not support multi-document transactions. Delete
+    // sequentially so a failure in check deletion never wipes incidents, and
+    // restore the previous monitor snapshot if deletion throws. True ACID
+    // rollback across all three collections requires a MongoDB replica set.
+    try {
+      await CheckResultModel.deleteMany({ monitorId: updated._id });
+      await deleteIncidentsForMonitor(updated._id);
+    } catch (err) {
+      await MonitorModel.updateOne({ _id: updated._id }, { $set: previousSnapshot }).catch(
+        () => undefined,
+      );
+      throw err;
+    }
   }
 
   return {
@@ -394,7 +422,7 @@ export async function getMonitorChecks(
       page: params.page,
       limit: params.limit,
       total,
-      totalPages: Math.max(1, Math.ceil(total / params.limit)),
+      totalPages: total === 0 ? 0 : Math.ceil(total / params.limit),
     },
   };
 }
