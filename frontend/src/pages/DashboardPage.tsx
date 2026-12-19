@@ -213,7 +213,19 @@ export function DashboardPage() {
             </Link>
           </div>
 
-          {monitors.length === 0 ? (
+          {monitorsQuery.isLoading ? (
+            <div className="p-5">
+              <LoadingState label="Loading monitor health..." />
+            </div>
+          ) : monitorsQuery.isError ? (
+            <div className="p-5">
+              <ErrorState
+                title="Unable to load monitors"
+                message={getErrorMessage(monitorsQuery.error)}
+                onRetry={() => void monitorsQuery.refetch()}
+              />
+            </div>
+          ) : monitors.length === 0 ? (
             <div className="p-5">
               <EmptyState
                 icon={<Radio className="h-5 w-5" />}

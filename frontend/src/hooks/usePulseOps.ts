@@ -17,8 +17,6 @@ export const queryKeys = {
   monitorDetail: (id: string, range: TimeRangeKey) => ['monitor', id, range] as const,
   monitorChecks: (id: string, page: number, limit: number) =>
     ['monitor-checks', id, page, limit] as const,
-  monitorIncidents: (id: string, page: number, limit: number) =>
-    ['monitor-incidents', id, page, limit] as const,
   incidents: (params: ListIncidentsParams) => ['incidents', params] as const,
 };
 
@@ -65,15 +63,6 @@ export function useMonitorChecksQuery(id: string | undefined, page: number, limi
   });
 }
 
-export function useMonitorIncidentsQuery(id: string | undefined, page: number, limit = 10) {
-  return useQuery({
-    queryKey: queryKeys.monitorIncidents(id ?? '', page, limit),
-    queryFn: () => pulseOpsApi.getMonitorIncidents(id ?? '', page, limit),
-    enabled: Boolean(id),
-    refetchInterval: 15_000,
-  });
-}
-
 export function useIncidentsQuery(params: ListIncidentsParams) {
   return useQuery({
     queryKey: queryKeys.incidents(params),
@@ -89,7 +78,6 @@ function useInvalidateMonitoringData() {
     void queryClient.invalidateQueries({ queryKey: ['monitors'] });
     void queryClient.invalidateQueries({ queryKey: ['monitor'] });
     void queryClient.invalidateQueries({ queryKey: ['monitor-checks'] });
-    void queryClient.invalidateQueries({ queryKey: ['monitor-incidents'] });
     void queryClient.invalidateQueries({ queryKey: ['incidents'] });
   };
 }

@@ -7,5 +7,5 @@
 - [x] **Phase 5: Testing & Debugging** — Added 24 Vitest/Supertest unit and integration tests using an isolated `pulseops_test` DB and local HTTP fixture server; caught and fixed unhandled rejection bug in `monitoringService.ts`; verified live API smoke test through Vite proxy.
 - [ ] **Phase 6: Finalization & Submission** — Docs, API reference, testing report, and README complete. Remaining manual steps for the developer:
   - [ ] Capture live application screenshots from `http://127.0.0.1:5173/` into `docs/screenshots/`.
-  - [ ] Complete 3–5 genuine Frigga CodeZero activities in VS Code and record outcomes in `docs/code0-usage.md`.
-  - [ ] Review git status & confirm public GitHub repository creation and push.
+  - [x] Complete 3–5 genuine Frigga CodeZero activities in VS Code and record outcomes in `docs/code0-usage.md` (4/4 completed and verified).
+  - [x] Review git status & confirm public GitHub repository creation and push (`https://github.com/praxisvnc8/PulseOps.git`).

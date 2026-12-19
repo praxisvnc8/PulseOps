@@ -21,6 +21,8 @@ export interface RequestOptions {
   body?: unknown;
   query?: Record<string, string | number | boolean | undefined>;
   signal?: AbortSignal;
+  /** Optional non-2xx statuses to return as structured payloads (e.g., 503 degraded health). */
+  allowStatuses?: number[];
 }
 
 function buildUrl(path: string, query?: RequestOptions['query']): string {
@@ -85,7 +87,13 @@ export async function apiRequest<T, M = Record<string, unknown>>(
     );
   }
 
-  if (!response.ok) {
+  const isAllowedErrorStatus =
+    Boolean(options.allowStatuses?.includes(response.status)) &&
+    typeof payload === 'object' &&
+    payload !== null &&
+    'data' in payload;
+
+  if (!response.ok && !isAllowedErrorStatus) {
     const errPayload = payload as Partial<ApiErrorResponse>;
     throw new ApiClientError(
       response.status,

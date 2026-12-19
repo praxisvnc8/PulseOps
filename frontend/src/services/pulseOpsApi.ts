@@ -32,7 +32,9 @@ export interface ListIncidentsParams {
 
 export const pulseOpsApi = {
   async getHealth(): Promise<HealthResponse> {
-    const res = await apiRequest<HealthResponse>('/health');
+    const res = await apiRequest<HealthResponse>('/health', {
+      allowStatuses: [503],
+    });
     return res.data;
   },
 
@@ -108,20 +110,6 @@ export const pulseOpsApi = {
     limit = 15,
   ): Promise<{ items: CheckResult[]; meta: PaginationMeta }> {
     const res = await apiRequest<CheckResult[], PaginationMeta>(`/monitors/${id}/checks`, {
-      query: { page, limit },
-    });
-    return {
-      items: res.data,
-      meta: res.meta ?? { page, limit, total: res.data.length, totalPages: 1 },
-    };
-  },
-
-  async getMonitorIncidents(
-    id: string,
-    page: number,
-    limit = 10,
-  ): Promise<{ items: Incident[]; meta: PaginationMeta }> {
-    const res = await apiRequest<Incident[], PaginationMeta>(`/monitors/${id}/incidents`, {
       query: { page, limit },
     });
     return {

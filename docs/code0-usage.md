@@ -85,10 +85,22 @@ This file records genuine engineering activities performed with the **Frigga Cod
 
 ## Activity 4 — Final Codebase Maintainability & Integration Audit
 
-- **Status:** `PENDING`
-- **Target Milestone:** Phase 6 (Pre-submission)
-- **Suggested CodeZero Prompt (run in VS Code):**
+- **Status:** `COMPLETED` (`2026-12-19`)
+- **CodeZero Prompt Used:**
   > Perform a final pre-submission review of the PulseOps full-stack repository (`backend/src/` and `frontend/src/`). Focus on API contract mismatches between frontend types and backend responses, unused code, error/loading/empty state gaps, security hygiene (`.env` / secrets / CORS), and whether every interactive control triggers its real backend action. Summarize concrete findings and priorities.
-- **Assistance Provided:** _Pending developer execution in CodeZero._
-- **Independent Review & Verification:** _Pending._
-- **Outcome / Affected Files / Commit:** _Pending._
+- **Assistance Provided (Genuine CodeZero Findings):**
+  1. **P2** (`healthController.ts:8-18`, `apiClient.ts:88-95`, `AppLayout.tsx:25-26, 109-119`): Backend returns `503` with a structured `status: "degraded"` payload when MongoDB is unavailable, but `apiRequest` rejected all non-2xx responses—causing the sidebar badge to display `API Offline` / `unreachable` instead of `API Degraded`.
+  2. **P2** (`DashboardPage.tsx:63, 216-220`): The Monitor Health panel defaulted missing monitor data to `[]` and showed `"No monitors configured yet"` even while loading or when `monitorsQuery` errored.
+  3. **P3** (`usePulseOps.ts:68-72`, `pulseOpsApi.ts:119-127`): `useMonitorIncidentsQuery` and `pulseOpsApi.getMonitorIncidents` had no callers in `frontend/src/`.
+  - Confirmed remaining frontend types align with backend DTOs, all interactive controls trigger real backend actions, `.env` patterns are ignored, and CORS uses an explicit origin allowlist with credentials disabled.
+- **Independent Review & Developer Decisions:**
+  - Verified and accepted all 3 findings.
+  - **Finding 1:** Added an opt-in `allowStatuses` option to `apiRequest` (requiring a structured `data` field on allowed non-2xx responses) and passed `allowStatuses: [503]` exclusively in `pulseOpsApi.getHealth()`, preserving the backend's HTTP `503` status code.
+  - **Finding 2:** Added explicit `monitorsQuery.isLoading` and `monitorsQuery.isError` branches (with Retry) inside Dashboard's Monitor Health card.
+  - **Finding 3:** Removed the unused `useMonitorIncidentsQuery` hook, `queryKeys.monitorIncidents`, cache invalidation line, and `pulseOpsApi.getMonitorIncidents` method.
+- **Verification:** Ran `frontend` `npm run lint` and `npm run build`.
+- **Outcome / Affected Files:**
+  - `frontend/src/services/apiClient.ts`
+  - `frontend/src/services/pulseOpsApi.ts`
+  - `frontend/src/hooks/usePulseOps.ts`
+  - `frontend/src/pages/DashboardPage.tsx`
