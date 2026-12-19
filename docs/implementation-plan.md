@@ -1,0 +1,8 @@
+# PulseOps — Implementation Plan
+
+- [x] **Phase 1: Inspection & Planning** — Inspect workspace & tools, preserve `PulseOps_requirements.docx`, configure `.gitignore`, `compose.yaml`, and core docs.
+- [ ] **Phase 2: Backend Foundation** — Set up `backend/` TypeScript, Express, Zod env config, Pino logger, Mongoose connection, centralized error handling, `/api/v1/health`, verify DB startup.
+- [ ] **Phase 3: Core Backend** — Models & indexes, URL/SSRF validator & pinned HTTP probe service, monitor CRUD + pause/resume + target-change reset, single `node-cron` monitoring engine with lease locking & concurrency limit, incident lifecycle management, history & analytics services, dashboard stats API.
+- [ ] **Phase 4: Frontend** — Upgrade existing Vite/React scaffold with Tailwind CSS v4, Lucide icons, Recharts, React Router, TanStack Query; dark-first developer observability UI across Dashboard, Monitors, Monitor Details, Incidents, and Monitor Create/Edit Form; wire 100% to live backend API with loading/empty/error states.
+- [ ] **Phase 5: Testing & Debugging** — Unit tests (validation, IP/SSRF guards, status classification, analytics math), API & monitoring engine integration tests against isolated test DB + local HTTP fixture server, critical frontend tests, type checking, linting, production builds, and API smoke tests.
+- [ ] **Phase 6: Finalization** — Run live application end-to-end, capture real screenshots if browser automation allows, remove unused boilerplate, update README, API reference, testing report, and CodeZero handoff docs, verify clean Git status and GitHub submission steps.
