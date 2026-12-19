@@ -3,6 +3,7 @@ import { logger } from '../config/logger';
 import {
   executeMonitorCheck,
   findDueMonitors,
+  releaseAllOwnedLocks,
   waitForActiveChecks,
 } from '../services/monitoringService';
 
@@ -99,6 +100,7 @@ class MonitoringScheduler {
       this.task = null;
     }
     await waitForActiveChecks(5000);
+    await releaseAllOwnedLocks();
     logger.info('Monitoring scheduler stopped');
   }
 }

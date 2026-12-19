@@ -18,6 +18,7 @@ let MonitorModel: typeof import('../../src/models/Monitor').MonitorModel;
 let CheckResultModel: typeof import('../../src/models/CheckResult').CheckResultModel;
 let IncidentModel: typeof import('../../src/models/Incident').IncidentModel;
 let executeMonitorCheck: typeof import('../../src/services/monitoringService').executeMonitorCheck;
+let releaseAllOwnedLocks: typeof import('../../src/services/monitoringService').releaseAllOwnedLocks;
 
 describe('PulseOps API & Monitoring Engine Integration', () => {
   beforeAll(async () => {
@@ -34,6 +35,7 @@ describe('PulseOps API & Monitoring Engine Integration', () => {
     CheckResultModel = checkMod.CheckResultModel;
     IncidentModel = incidentMod.IncidentModel;
     executeMonitorCheck = monitoringMod.executeMonitorCheck;
+    releaseAllOwnedLocks = monitoringMod.releaseAllOwnedLocks;
 
     await connectDatabase(process.env.MONGODB_URI!);
     await Promise.all([
@@ -336,6 +338,63 @@ describe('PulseOps API & Monitoring Engine Integration', () => {
     expect(refreshed.body.data.monitor.currentStatus).toBe('PAUSED');
     expect(await CheckResultModel.countDocuments({ monitorId })).toBe(0);
     expect(await IncidentModel.countDocuments({ monitorId })).toBe(0);
+  });
+
+  it('discards stale in-flight probe results when intervalSeconds changes and releases owned locks on shutdown', async () => {
+    const created = await request(app).post('/api/v1/monitors').send({
+      name: 'Interval Race',
+      url: `${fixture.baseUrl}/ok`,
+      intervalSeconds: 60,
+      timeoutMs: 5000,
+    });
+    const monitorId = created.body.data.id as string;
+
+    const outcome = await executeMonitorCheck(monitorId, 'AUTO', async () => {
+      await request(app)
+        .patch(`/api/v1/monitors/${monitorId}`)
+        .send({ intervalSeconds: 300 });
+      return {
+        status: 'UP',
+        statusCode: 200,
+        responseTimeMs: 25,
+        failureCategory: null,
+        errorMessage: null,
+        checkedAt: new Date(),
+      };
+    });
+
+    expect(outcome.skipped).toBe(true);
+    expect(await CheckResultModel.countDocuments({ monitorId })).toBe(0);
+
+    // Verify shutdown lock cleanup releases active leases owned by this process
+    let resolveProbe!: () => void;
+    const probeGate = new Promise<void>((resolve) => {
+      resolveProbe = resolve;
+    });
+
+    const pendingCheck = executeMonitorCheck(monitorId, 'AUTO', async () => {
+      await probeGate;
+      return {
+        status: 'UP',
+        statusCode: 200,
+        responseTimeMs: 12,
+        failureCategory: null,
+        errorMessage: null,
+        checkedAt: new Date(),
+      };
+    });
+
+    await new Promise((resolve) => setTimeout(resolve, 40));
+    const beforeRelease = await MonitorModel.findById(monitorId).lean();
+    expect(beforeRelease?.lockUntil).not.toBeNull();
+
+    await releaseAllOwnedLocks();
+    const afterRelease = await MonitorModel.findById(monitorId).lean();
+    expect(afterRelease?.lockUntil).toBeNull();
+
+    resolveProbe();
+    const lateOutcome = await pendingCheck;
+    expect(lateOutcome.skipped).toBe(true);
   });
 
   it('computes accurate empty and mixed dashboard/monitor analytics excluding failures from latency', async () => {

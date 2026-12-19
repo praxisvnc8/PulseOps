@@ -1,6 +1,7 @@
 import net from 'node:net';
-import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { probeHttpEndpoint } from '../../src/services/httpProbeService';
+import * as ipSecurity from '../../src/utils/ipSecurity';
 import { startFixtureServer, type FixtureServer } from '../helpers/fixtureServer';
 
 async function getClosedPort(): Promise<number> {
@@ -185,5 +186,34 @@ describe('httpProbeService', () => {
     expect(result.status).toBe('UP');
     expect(result.statusCode).toBe(302);
     expect(fixture.redirectTargetHits).toBe(0);
+  });
+
+  it('enforces end-to-end timeout during slow DNS resolution', async () => {
+    const spy = vi.spyOn(ipSecurity, 'resolveAndValidateHost').mockImplementation(
+      () =>
+        new Promise((resolve) => {
+          const timer = setTimeout(() => resolve([{ address: '93.184.216.34', family: 4 }]), 1000);
+          timer.unref();
+        }),
+    );
+
+    const started = Date.now();
+    const result = await probeHttpEndpoint({
+      url: 'https://slow-dns.example.com/health',
+      method: 'GET',
+      timeoutMs: 120,
+      expectedStatusMin: 200,
+      expectedStatusMax: 299,
+      allowPrivateTargets: false,
+      maxResponseBytes: 65536,
+    });
+    const elapsed = Date.now() - started;
+    spy.mockRestore();
+
+    expect(result.status).toBe('DOWN');
+    expect(result.statusCode).toBeNull();
+    expect(result.failureCategory).toBe('TIMEOUT');
+    expect(result.errorMessage).toContain('DNS lookup');
+    expect(elapsed).toBeLessThan(600);
   });
 });

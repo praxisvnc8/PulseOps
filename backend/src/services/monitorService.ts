@@ -249,6 +249,8 @@ export async function updateMonitor(
   const shouldBumpVersion =
     targetChanged ||
     enabledChanged ||
+    input.intervalSeconds !== undefined ||
+    input.timeoutMs !== undefined ||
     input.expectedStatusMin !== undefined ||
     input.expectedStatusMax !== undefined;
 

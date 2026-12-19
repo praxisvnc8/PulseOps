@@ -244,12 +244,12 @@ Primary implementation, architecture scaffolding, backend/frontend development, 
 
 ## Frigga CodeZero Activities (3–5 Required)
 
-> **Status:** Activity 1 is `COMPLETED` (`2026-12-19`); Activities 2–4 remain `PENDING` developer execution in VS Code (`frigga.code0`). No activity has been fabricated.
+> **Status:** Activities 1 and 2 are `COMPLETED` (`2026-12-19`); Activities 3 and 4 remain `PENDING` developer execution in VS Code (`frigga.code0`). No activity has been fabricated.
 
 Prepared prompts and tracking logs live in [docs/code0-usage.md](docs/code0-usage.md):
 
-1. **Activity 1 — Backend Architecture, Validation & API Review** (`COMPLETED` — verified and fixed strict Zod schemas, explicit `confirmReset: true`, sequential delete with compensating rollback, consistent `ZodError` detail envelopes, and `totalPages: 0` on empty results)
-2. **Activity 2 — Monitoring Engine Concurrency, Timeout & SSRF Analysis** (`PENDING`)
+1. **Activity 1 — Backend Architecture, Validation & API Review** (`COMPLETED` — strict Zod schemas, explicit `confirmReset: true`, sequential delete with compensating rollback, consistent `ZodError` detail envelopes, `totalPages: 0` on empty results)
+2. **Activity 2 — Monitoring Engine Concurrency, Timeout & SSRF Analysis** (`COMPLETED` — end-to-end DNS + HTTP timeout deadline, 60s lease margin, `configVersion` bump on interval/timeout edits, shutdown owned-lock cleanup)
 3. **Activity 3 — Automated Test Suite Expansion & Review** (`PENDING`)
 4. **Activity 4 — Final Codebase Maintainability & Integration Audit** (`PENDING`)
 

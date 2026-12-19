@@ -24,6 +24,7 @@ export interface CheckExecutionOutcome {
 }
 
 const activeChecks = new Set<Promise<unknown>>();
+const ownedLocks = new Map<string, Date>();
 
 function trackCheck<T>(promise: Promise<T>): Promise<T> {
   activeChecks.add(promise);
@@ -32,6 +33,19 @@ function trackCheck<T>(promise: Promise<T>): Promise<T> {
   };
   promise.then(cleanup, cleanup);
   return promise;
+}
+
+export async function releaseAllOwnedLocks(): Promise<void> {
+  if (ownedLocks.size === 0) {
+    return;
+  }
+  const entries = [...ownedLocks.entries()];
+  ownedLocks.clear();
+  await Promise.allSettled(
+    entries.map(([monitorId, lockUntil]) =>
+      MonitorModel.updateOne({ _id: monitorId, lockUntil }, { $set: { lockUntil: null } }),
+    ),
+  );
 }
 
 export async function waitForActiveChecks(maxWaitMs = 5000): Promise<void> {
@@ -59,6 +73,10 @@ async function releaseLock(
   monitorId: MonitorDocument['_id'],
   lockUntil: Date,
 ): Promise<void> {
+  const key = monitorId.toString();
+  if (ownedLocks.get(key)?.getTime() === lockUntil.getTime()) {
+    ownedLocks.delete(key);
+  }
   await MonitorModel.updateOne(
     { _id: monitorId, lockUntil },
     { $set: { lockUntil: null } },
@@ -85,7 +103,8 @@ async function runMonitorCheck(
   probeFn: typeof probeHttpEndpoint,
 ): Promise<CheckExecutionOutcome> {
   const now = new Date();
-  const leaseDurationMs = 45_000;
+  // Twice the max allowed request timeout (30s) to leave margin for DB persistence
+  const leaseDurationMs = 60_000;
   const acquiredLockUntil = new Date(now.getTime() + leaseDurationMs);
 
   const lockedMonitor = await MonitorModel.findOneAndUpdate(
@@ -124,6 +143,7 @@ async function runMonitorCheck(
   }
 
   const capturedVersion = lockedMonitor.configVersion;
+  ownedLocks.set(lockedMonitor._id.toString(), acquiredLockUntil);
 
   let probeResult: ProbeResult;
   try {

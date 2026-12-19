@@ -81,6 +81,43 @@ function classifyNetworkError(err: unknown): {
   };
 }
 
+class DnsTimeoutError extends Error {
+  constructor(timeoutMs: number) {
+    super(`DNS lookup timed out after ${timeoutMs} ms`);
+    this.name = 'DnsTimeoutError';
+  }
+}
+
+/**
+ * Enforces a bounded deadline on DNS resolution. Note: Node.js dns.lookup
+ * wraps libc getaddrinfo and cannot forcefully cancel an in-progress OS lookup,
+ * so the timer unblocks the probe deterministically within timeoutMs.
+ */
+async function resolveWithTimeout(
+  hostname: string,
+  allowPrivateTargets: boolean,
+  timeoutMs: number,
+): Promise<Array<{ address: string; family: 4 | 6 }>> {
+  let timer: NodeJS.Timeout | undefined;
+  const timeoutPromise = new Promise<never>((_, reject) => {
+    timer = setTimeout(() => {
+      reject(new DnsTimeoutError(timeoutMs));
+    }, timeoutMs);
+    timer.unref();
+  });
+
+  try {
+    return await Promise.race([
+      resolveAndValidateHost(hostname, allowPrivateTargets),
+      timeoutPromise,
+    ]);
+  } finally {
+    if (timer) {
+      clearTimeout(timer);
+    }
+  }
+}
+
 /**
  * Performs a single HTTP/HTTPS probe without following redirects.
  * Pins the validated DNS address directly to the underlying socket lookup
@@ -104,11 +141,27 @@ export async function probeHttpEndpoint(options: ProbeOptions): Promise<ProbeRes
 
   const parsedUrl = new URL(options.url);
   const hostname = stripIpv6Brackets(parsedUrl.hostname);
+  const deadlineAt = startedAt + options.timeoutMs;
 
   let validatedRecords: Array<{ address: string; family: 4 | 6 }>;
   try {
-    validatedRecords = await resolveAndValidateHost(hostname, options.allowPrivateTargets);
+    const dnsRemainingMs = Math.max(1, Math.ceil(deadlineAt - performance.now()));
+    validatedRecords = await resolveWithTimeout(
+      hostname,
+      options.allowPrivateTargets,
+      dnsRemainingMs,
+    );
   } catch (err) {
+    if (err instanceof DnsTimeoutError) {
+      return {
+        status: 'DOWN',
+        statusCode: null,
+        responseTimeMs: Math.max(0, Math.round(performance.now() - startedAt)),
+        failureCategory: 'TIMEOUT',
+        errorMessage: `Request timed out after ${options.timeoutMs} ms during DNS lookup`,
+        checkedAt,
+      };
+    }
     const classified = classifyNetworkError(err);
     return {
       status: 'DOWN',
@@ -116,6 +169,18 @@ export async function probeHttpEndpoint(options: ProbeOptions): Promise<ProbeRes
       responseTimeMs: Math.max(0, Math.round(performance.now() - startedAt)),
       failureCategory: classified.category,
       errorMessage: classified.message,
+      checkedAt,
+    };
+  }
+
+  const remainingTimeoutMs = Math.floor(deadlineAt - performance.now());
+  if (remainingTimeoutMs <= 0) {
+    return {
+      status: 'DOWN',
+      statusCode: null,
+      responseTimeMs: Math.max(0, Math.round(performance.now() - startedAt)),
+      failureCategory: 'TIMEOUT',
+      errorMessage: `Request timed out after ${options.timeoutMs} ms`,
       checkedAt,
     };
   }
@@ -186,7 +251,7 @@ export async function probeHttpEndpoint(options: ProbeOptions): Promise<ProbeRes
         Connection: 'close',
       },
       agent: false,
-      timeout: options.timeoutMs,
+      timeout: remainingTimeoutMs,
       lookup: pinnedLookup as https.RequestOptions['lookup'],
       ...(isHttps ? { servername: hostname } : {}),
     };
@@ -271,7 +336,7 @@ export async function probeHttpEndpoint(options: ProbeOptions): Promise<ProbeRes
         failureCategory: 'TIMEOUT',
         errorMessage: `Request timed out after ${options.timeoutMs} ms`,
       });
-    }, options.timeoutMs);
+    }, remainingTimeoutMs);
 
     req.on('timeout', () => {
       timedOut = true;

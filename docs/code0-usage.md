@@ -37,13 +37,27 @@ This file records genuine engineering activities performed with the **Frigga Cod
 
 ## Activity 2 — Monitoring Engine Concurrency, Timeout & SSRF Analysis
 
-- **Status:** `PENDING`
-- **Target Milestone:** After Phase 3 (Core Backend complete)
-- **Suggested CodeZero Prompt (run in VS Code):**
+- **Status:** `COMPLETED` (`2026-12-19`)
+- **CodeZero Prompt Used:**
   > Analyze `backend/src/jobs/monitoringScheduler.ts`, `backend/src/services/monitoringService.ts`, and `backend/src/services/httpProbeService.ts` for race conditions, overlapping check execution, lease-lock leaks on crash or shutdown, `configVersion` staleness bugs, DNS rebinding / SSRF bypasses (including IPv4-mapped IPv6), redirect handling, and request timeout cleanup. Propose minimal, targeted fixes.
-- **Assistance Provided:** _Pending developer execution in CodeZero._
-- **Independent Review & Verification:** _Pending._
-- **Outcome / Affected Files / Commit:** _Pending._
+- **Assistance Provided (Genuine CodeZero Findings):**
+  1. **Medium** (`httpProbeService.ts:108-110, 265-274`; `monitoringService.ts:88-98`): DNS lookup ran before starting the HTTP request timeout, allowing stalled DNS resolution to exceed `timeoutMs` and outlive the 45-second lease.
+  2. **Low** (`monitorService.ts:243-254`; `monitoringService.ts:140-156`): Edits to `intervalSeconds` and `timeoutMs` did not increment `configVersion`, allowing an in-flight probe to overwrite `nextCheckAt` using the old interval.
+  3. **Low** (`monitoringService.ts:37-50, 88-90`; `monitoringScheduler.ts:101`; `server.ts:35-45`): Shutdown waited at most 5 seconds, risking leaving a held lease behind until expiry on process exit.
+  - Confirmed no defects in atomic lease acquisition, URL/method and expected-status staleness guards, DNS validation/pinning (including IPv4-mapped IPv6), redirect disabling, or HTTP response-size cleanup.
+- **Independent Review & Developer Decisions:**
+  - Verified and accepted all 3 findings.
+  - **Finding 1:** Added an end-to-end deadline across DNS resolution (`resolveWithTimeout`) and the HTTP request using remaining budget (`remainingTimeoutMs`), and raised `leaseDurationMs` to `60_000` (2× max `timeoutMs`). Noted honestly that Node's `dns.lookup` wraps libc `getaddrinfo` and cannot forcefully cancel the OS threadpool call, so the timer bounds probe completion deterministically.
+  - **Finding 2:** Added `intervalSeconds !== undefined || timeoutMs !== undefined` to `shouldBumpVersion` in `monitorService.ts`.
+  - **Finding 3:** Instead of blocking `SIGINT`/`SIGTERM` shutdown for 30–60s, tracked `ownedLocks` (`monitorId -> lockUntil`) in `monitoringService.ts` and invoked `releaseAllOwnedLocks()` in `monitoringScheduler.stop()` right after the 5-second drain window. Any late-resolving probe sees its `lockUntil` token cleared and safely discards its result.
+- **Verification:** Added tests for slow DNS timeout enforcement, `intervalSeconds` staleness guard, and shutdown lock release. Ran `backend` `npm run typecheck`, `npm test`, and `npm run build`.
+- **Outcome / Affected Files:**
+  - `backend/src/services/httpProbeService.ts`
+  - `backend/src/services/monitoringService.ts`
+  - `backend/src/services/monitorService.ts`
+  - `backend/src/jobs/monitoringScheduler.ts`
+  - `backend/tests/unit/httpProbeService.test.ts`
+  - `backend/tests/integration/apiAndEngine.test.ts`
 
 ---
 
