@@ -16,16 +16,16 @@ npm run build
 
 ```text
 Test Files  4 passed (4)
-     Tests  24 passed (24)
-  Duration  2.86s
+     Tests  30 passed (30)
+  Duration  3.08s
 ```
 
 | Test File | Tests | What Is Covered |
 | --- | ---: | --- |
 | `tests/unit/ipSecurity.test.ts` | 5 | IPv4/IPv6 private, loopback, link-local, metadata (`169.254.169.254`), CGNAT, ULA, NAT64, IPv4-mapped IPv6 (`::ffff:127.0.0.1`, `::ffff:7f00:1`), blocked hostnames, protocol/credential rejection, public IP allowlist, explicit test opt-in. |
-| `tests/unit/monitorValidators.test.ts` | 4 | Default creation values, empty name/bad scheme/credentials/unsupported method rejection, `timeoutMs >= intervalSeconds * 1000`, invalid status ranges, empty PATCH rejection. |
-| `tests/unit/httpProbeService.test.ts` | 8 | `200 GET`, `204 HEAD`, `404`/`500` classification as `HTTP_ERROR`, redirects disabled (target never hit), timeout handling (`TIMEOUT`), connection refused (`CONNECTION_ERROR`), private target block (`SECURITY_BLOCKED`), response byte cap, custom expected HTTP status range. |
-| `tests/integration/apiAndEngine.test.ts` | 7 | `/api/v1/health`, CRUD + validation + invalid ObjectId + malformed JSON + unknown route + search/filter + cross-field PATCH merge + cascade delete, UP/DOWN/incident creation + duplicate prevention + pause keeping incident OPEN + manual check rejected while paused + resume/recovery duration calculation + check history pagination, target-change reset confirmation (`409` vs `confirmReset: true`), concurrent check lease rejection (`409 CHECK_IN_PROGRESS`), stale in-flight result discard on mid-flight pause, empty (`null` / `N/A`) and mixed analytics excluding failures from latency averages. |
+| `tests/unit/monitorValidators.test.ts` | 5 | Default creation values, empty name/bad scheme/credentials/unsupported method rejection, `timeoutMs >= intervalSeconds * 1000`, invalid status ranges, empty PATCH rejection, strict unknown-key rejection, inclusive min/max boundaries (name, URL, interval, timeout, status). |
+| `tests/unit/httpProbeService.test.ts` | 10 | `200 GET`, `204 HEAD`, `404`/`500` classification as `HTTP_ERROR`, redirects disabled (target never hit), timeout handling (`TIMEOUT`), end-to-end slow DNS timeout deadline, `ENOTFOUND`/`EAI_AGAIN` DNS categorization (`DNS_ERROR`), connection refused (`CONNECTION_ERROR`), private target block (`SECURITY_BLOCKED`), response byte cap, custom expected HTTP status range. |
+| `tests/integration/apiAndEngine.test.ts` | 10 | `/api/v1/health`, CRUD + validation + invalid ObjectId + malformed JSON + unknown route + search/filter + bidirectional cross-field PATCH merge + cascade delete, UP/DOWN/incident creation + sequential & concurrent duplicate prevention + pause keeping incident OPEN + post-resume failure + manual check rejected while paused + resume/recovery duration calculation + check history pagination, explicit `confirmReset: true` guard + sequential delete rollback, concurrent check lease rejection (`409 CHECK_IN_PROGRESS`), stale in-flight result discard on mid-flight pause and `intervalSeconds` edit, shutdown owned-lock release, empty (`null`/`N/A`), out-of-window, `DOWN`-only, and mixed analytics. |
 
 ### Bug Caught and Fixed by Testing
 - Running `apiAndEngine.test.ts` surfaced 2 unhandled promise rejections originating from `trackCheck()` in `backend/src/services/monitoringService.ts`: `promise.finally(cleanup)` created a derived rejected promise without a rejection handler whenever a manual check threw `AppError` (e.g., `409 MONITOR_PAUSED` or `409 CHECK_IN_PROGRESS`).
